@@ -1,4 +1,4 @@
-import { verifyToken, bearer, json } from "../lib/auth.mjs";
+import { requireAllowedUser, json } from "../lib/auth.mjs";
 import { ACTIONS, APOLLO_BASE } from "../lib/apollo-actions.mjs";
 
 /** Drop undefined keys so Apollo doesn't receive `"field": null` (which can clear data). */
@@ -9,7 +9,8 @@ function clean(obj) {
 
 export default async (req) => {
   if (req.method !== "POST") return json(405, { error: "Method not allowed" });
-  if (!verifyToken(bearer(req))) return json(401, { error: "Session expired. Please sign in again." });
+  const auth = await requireAllowedUser(req);
+  if (auth.response) return auth.response;
 
   const key = process.env.APOLLO_API_KEY;
   if (!key) return json(500, { error: "APOLLO_API_KEY is not set in Netlify environment variables." });

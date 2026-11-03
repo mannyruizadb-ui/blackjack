@@ -15,15 +15,19 @@ Internal sales app for **America's Dust Busters / Star Linen Service**, built on
 ## Architecture
 
 ```
-browser (public/)  ──►  /api/login   (netlify/functions/login.mjs)   checks APP_PASSWORD, returns a 12h signed token
-                   ──►  /api/apollo  (netlify/functions/apollo.mjs)  checks token, runs one allowlisted action, adds x-api-key
-                                                                     └─► https://api.apollo.io/api/v1/...
+browser (public/) ──► Supabase Auth ──► Google           "Sign in with Google" (PKCE)
+                  ──► /api/config  (functions/config.mjs)  public Supabase URL + publishable key
+                  ──► /api/me      (functions/me.mjs)      name, photo, email, approved?
+                  ──► /api/apollo  (functions/apollo.mjs)  verifies Supabase token + allowlist,
+                                                           runs one allowlisted action with x-api-key
+                                                           └─► https://api.apollo.io/api/v1/...
 ```
 
 - **The Apollo key never reaches the browser.** It lives only in Netlify environment variables.
 - **The proxy is not open.** The browser can only trigger the actions in `netlify/lib/apollo-actions.mjs`, and every input is validated there.
-- **Password gate.** Without it, anyone with the URL could spend ADB's Apollo credits.
-- **No build step or dependencies.** Plain HTML, CSS and ES modules, plus Node functions.
+- **Google sign-in through Supabase.** After signing in, the dashboard greets you by name with your Google photo.
+- **Signing in isn't the same as access.** Any Google account can sign in, but only emails in `ALLOWED_EMAILS` / `ALLOWED_DOMAINS` can use Apollo. Everyone else sees a "not approved yet" screen. If neither variable is set, nobody gets access.
+- **No build step.** Plain HTML, CSS and ES modules, plus Node functions. `public/vendor/supabase.js` is supabase-js 2.45.4 (UMD), served from the site so the CSP can stay `script-src 'self'`.
 - Proposal math (`public/js/proposal.js`) uses integer cents and is unit-tested.
 
 ## Deploy on Netlify
@@ -31,9 +35,12 @@ browser (public/)  ──►  /api/login   (netlify/functions/login.mjs)   check
 1. In Netlify: **Add new project → Import from Git → GitHub →** pick this repo, branch `main`. The build settings come from `netlify.toml`, so leave the form as it is.
 2. Under **Project configuration → Environment variables**, add:
    - `APOLLO_API_KEY`: from <https://developer.apollo.io/#/keys>. A **master key** is the simplest choice; otherwise enable every endpoint listed in the table above.
-   - `APP_PASSWORD`: a strong password your team will use to sign in.
-   - `AUTH_SECRET` (optional): a long random string. Changing it signs everyone out.
-3. Trigger a deploy. Every push to `main` redeploys.
+   - `SUPABASE_PUBLISHABLE_KEY`: Supabase → Project Settings → API Keys (the publishable or `anon` key, **not** the secret/service_role key).
+   - `SUPABASE_URL` (optional): defaults to `https://qodyymmcvsaqhpdnjsdi.supabase.co`.
+   - `ALLOWED_EMAILS`: comma-separated Google emails allowed in, and/or `ALLOWED_DOMAINS` (e.g. `adbmiami.com`) for a whole Google Workspace domain.
+3. In Supabase → **Authentication → URL Configuration**, set **Site URL** to `https://adbleadgen.netlify.app` and add `https://adbleadgen.netlify.app/**` (and `http://localhost:8888/**` for local dev) to **Redirect URLs**.
+4. In Supabase → **Authentication → Providers → Google**, make sure it's enabled with your Google client ID and secret. In Google Cloud, the OAuth client's authorized redirect URI must be `https://qodyymmcvsaqhpdnjsdi.supabase.co/auth/v1/callback`.
+5. Trigger a deploy. Every push to `main` redeploys.
 
 ## Develop locally
 

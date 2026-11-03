@@ -11,14 +11,27 @@
 <body>
   <!-- Sign in -->
   <div id="login" class="login" hidden>
-    <form id="login-form" class="card login-card">
+    <div class="card login-card">
       <div class="brand-mark">★</div>
       <h1>ADB Sales Hub</h1>
       <p class="muted">Star Linen Service by America's Dust Busters</p>
-      <label>Team password<input type="password" id="login-password" autocomplete="current-password" required /></label>
-      <button class="btn primary" type="submit">Sign in</button>
+      <button class="btn google" id="google-signin" type="button">
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-5 2.3-8.2 2.3-6.2 0-11.5-4.1-13.4-9.7l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>
+        Sign in with Google
+      </button>
       <p id="login-error" class="error" role="alert"></p>
-    </form>
+    </div>
+  </div>
+
+  <!-- Signed in, but not on the allowlist -->
+  <div id="pending" class="login" hidden>
+    <div class="card login-card">
+      <img id="pending-avatar" class="avatar lg" alt="" referrerpolicy="no-referrer" hidden />
+      <h1 id="pending-hello">Hi</h1>
+      <p>You're signed in as <b id="pending-email"></b>, but this account isn't approved for ADB Sales Hub yet.</p>
+      <p class="muted small">Ask Manny to add your email to the approved list.</p>
+      <button class="btn" id="pending-signout" type="button">Sign out</button>
+    </div>
   </div>
 
   <div id="app" hidden>
@@ -32,13 +45,23 @@
         <button data-tab="pipeline">Pipeline</button>
         <button data-tab="settings">Settings</button>
       </nav>
-      <button id="logout" class="btn ghost sm">Sign out</button>
+      <div class="user-chip">
+        <img id="user-avatar" class="avatar" alt="" referrerpolicy="no-referrer" hidden />
+        <span id="user-initial" class="avatar initial" hidden></span>
+        <span id="user-name" class="user-name"></span>
+        <button id="logout" class="btn ghost sm">Sign out</button>
+      </div>
     </header>
 
     <main>
       <!-- DASHBOARD -->
       <section id="tab-dashboard" class="tab">
-        <div class="section-head"><h2>Dashboard</h2><button class="btn sm" id="dash-refresh">Refresh</button></div>
+        <div class="greeting card">
+          <img id="greet-avatar" class="avatar lg" alt="" referrerpolicy="no-referrer" hidden />
+          <span id="greet-initial" class="avatar lg initial" hidden></span>
+          <div><h2 id="greet-title">Welcome</h2><p class="muted" id="greet-sub"></p></div>
+          <button class="btn sm" id="dash-refresh">Refresh</button>
+        </div>
         <div class="kpis">
           <div class="kpi"><span>Open pipeline</span><strong id="kpi-pipeline">—</strong></div>
           <div class="kpi"><span>Open deals</span><strong id="kpi-deals">—</strong></div>
@@ -205,6 +228,7 @@
   <dialog id="modal"><form method="dialog" id="modal-form"><div id="modal-body"></div><div class="btn-row end"><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><button class="btn primary" id="modal-ok" value="ok">OK</button></div></form></dialog>
   <div id="toasts" aria-live="polite"></div>
 
+  <script src="/vendor/supabase.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

@@ -147,3 +147,18 @@ dialog::backdrop { background: rgba(0, 0, 0, .4); }
   .doc { border: 0; box-shadow: none; padding: 0; font-size: 11pt; }
   .totals div { border: 1px solid #ccc; }
 }
+
+/* Google sign-in + user identity */
+.btn.google { display: inline-flex; align-items: center; justify-content: center; gap: .6rem; padding: .65rem 1rem; font-weight: 600; }
+.user-chip { display: flex; align-items: center; gap: .5rem; }
+.user-name { font-size: .9rem; font-weight: 500; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 700px) { .user-name { display: none; } }
+.avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
+.avatar.lg { width: 56px; height: 56px; }
+.avatar.initial { display: inline-grid; place-items: center; background: var(--brand); color: #fff; font-weight: 700; }
+.avatar.lg.initial { font-size: 1.4rem; }
+.greeting { display: flex; align-items: center; gap: 1rem; }
+.greeting > div { flex: 1; min-width: 0; }
+.greeting h2 { margin: 0; }
+.greeting p { margin: .15rem 0 0; }
+.login-card .avatar.lg { margin: 0 auto; width: 72px; height: 72px; }

@@ -38,45 +38,93 @@ function modal(html, okLabel = "OK") {
 }
 const confirmModal = (html, ok = "Continue") => modal(html, ok).then((r) => r !== null);
 
-/* ---------------- API ---------------- */
-let token = sessionStorage.getItem("adb:token");
+/* ---------------- auth (Google via Supabase) ---------------- */
+let sb = null; // Supabase client, created once /api/config answers
+let me = null; // { name, email, avatar, allowed }
+
+async function accessToken() {
+  const { data } = await sb.auth.getSession(); // refreshes the token if it's about to expire
+  return data.session?.access_token || null;
+}
 
 async function api(action, params = {}) {
   const res = await fetch("/api/apollo", {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${await accessToken()}` },
     body: JSON.stringify({ action, params }),
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) { signOut(); throw new Error(data.error || "Please sign in again."); }
+  if (res.status === 401) { await signOut(); throw new Error(data.error || "Please sign in again."); }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
 
-/* ---------------- auth ---------------- */
-function signOut() {
-  token = null;
-  sessionStorage.removeItem("adb:token");
-  $("#app").hidden = true;
-  $("#login").hidden = false;
+function show(view) {
+  $("#login").hidden = view !== "login";
+  $("#pending").hidden = view !== "pending";
+  $("#app").hidden = view !== "app";
 }
 
-$("#login-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  $("#login-error").textContent = "";
-  const res = await fetch("/api/login", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ password: $("#login-password").value }),
-  }).catch(() => null);
-  const data = res ? await res.json().catch(() => ({})) : {};
-  if (!res || !res.ok) { $("#login-error").textContent = data.error || "Could not sign in."; return; }
-  token = data.token;
-  sessionStorage.setItem("adb:token", token);
-  $("#login-password").value = "";
+async function signOut() {
+  me = null;
+  show("login"); // switch screens immediately; don't wait on the network
+  try { await sb?.auth.signOut({ scope: "local" }); } catch { /* already signed out */ }
+}
+
+const firstName = (name) => (name || "").split(/[\s@]/)[0];
+function greetingWord(d = new Date()) {
+  const h = d.getHours();
+  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
+
+/** Fill an <img> with the Google photo, or fall back to an initial if there's none or it fails to load. */
+function setAvatar(img, initialEl, user) {
+  const fallback = () => {
+    img.hidden = true;
+    if (initialEl) { initialEl.textContent = (user.name || user.email || "?").trim()[0].toUpperCase(); initialEl.hidden = false; }
+  };
+  if (!user.avatar) return fallback();
+  img.onerror = fallback;
+  img.src = user.avatar;
+  img.hidden = false;
+  if (initialEl) initialEl.hidden = true;
+}
+
+function renderIdentity() {
+  $("#user-name").textContent = me.name;
+  setAvatar($("#user-avatar"), $("#user-initial"), me);
+  $("#greet-title").textContent = `${greetingWord()}, ${firstName(me.name) || "there"}!`;
+  $("#greet-sub").textContent = `Signed in as ${me.email} · ${new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}`;
+  setAvatar($("#greet-avatar"), $("#greet-initial"), me);
+}
+
+async function onSession(session) {
+  if (!session) return show("login");
+  const res = await fetch("/api/me", { headers: { authorization: `Bearer ${session.access_token}` } });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) return signOut();
+  if (!res.ok) { show("login"); $("#login-error").textContent = data.error || "Sign-in check failed."; return; }
+  me = data;
+  if (!me.allowed) {
+    $("#pending-hello").textContent = `Hi, ${firstName(me.name) || "there"}`;
+    $("#pending-email").textContent = me.email;
+    setAvatar($("#pending-avatar"), null, me);
+    return show("pending");
+  }
+  renderIdentity();
   start();
+}
+
+$("#google-signin").addEventListener("click", async () => {
+  $("#login-error").textContent = "";
+  const { error } = await sb.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: window.location.origin + "/", queryParams: { prompt: "select_account" } },
+  });
+  if (error) $("#login-error").textContent = error.message;
 });
 $("#logout").addEventListener("click", signOut);
+$("#pending-signout").addEventListener("click", signOut);
 
 /* ---------------- state ---------------- */
 const state = {
@@ -633,12 +681,35 @@ $("#usage-load").addEventListener("click", async () => {
 });
 
 /* ---------------- boot ---------------- */
+let started = false;
 function start() {
-  $("#login").hidden = true;
-  $("#app").hidden = false;
+  show("app");
+  if (started) return;
+  started = true;
   fillPresetSelect();
   refreshDrafts();
   newProposal();
   showTab(store.get("tab", "dashboard"));
 }
-if (token) start(); else signOut();
+
+(async function boot() {
+  try {
+    const res = await fetch("/api/config");
+    const cfg = await res.json();
+    if (!res.ok) throw new Error(cfg.error || "Could not load app settings.");
+    sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
+      auth: { flowType: "pkce", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    });
+  } catch (e) {
+    show("login");
+    $("#google-signin").disabled = true;
+    $("#login-error").textContent = e.message;
+    return;
+  }
+  // Fires once with the current session (including right after the Google redirect),
+  // then on sign-in / sign-out. Token refreshes don't need a re-render.
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return;
+    setTimeout(() => onSession(session), 0); // don't await Supabase calls inside the callback
+  });
+})();
