@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ADB Sales Hub</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>★</text></svg>" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <!-- Sign in -->
+  <div id="login" class="login" hidden>
+    <form id="login-form" class="card login-card">
+      <div class="brand-mark">★</div>
+      <h1>ADB Sales Hub</h1>
+      <p class="muted">Star Linen Service by America's Dust Busters</p>
+      <label>Team password<input type="password" id="login-password" autocomplete="current-password" required /></label>
+      <button class="btn primary" type="submit">Sign in</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark sm">★</span><div><strong>ADB Sales Hub</strong><small>Star Linen Service</small></div></div>
+      <nav class="tabs" role="tablist">
+        <button data-tab="dashboard" class="active">Dashboard</button>
+        <button data-tab="prospects">Find prospects</button>
+        <button data-tab="contacts">Contacts</button>
+        <button data-tab="proposal">Proposal</button>
+        <button data-tab="pipeline">Pipeline</button>
+        <button data-tab="settings">Settings</button>
+      </nav>
+      <button id="logout" class="btn ghost sm">Sign out</button>
+    </header>
+
+    <main>
+      <!-- DASHBOARD -->
+      <section id="tab-dashboard" class="tab">
+        <div class="section-head"><h2>Dashboard</h2><button class="btn sm" id="dash-refresh">Refresh</button></div>
+        <div class="kpis">
+          <div class="kpi"><span>Open pipeline</span><strong id="kpi-pipeline">—</strong></div>
+          <div class="kpi"><span>Open deals</span><strong id="kpi-deals">—</strong></div>
+          <div class="kpi"><span>Saved contacts</span><strong id="kpi-contacts">—</strong></div>
+          <div class="kpi"><span>Won (annual value)</span><strong id="kpi-won">—</strong></div>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <h3>Apollo connection</h3>
+            <div id="dash-connection" class="muted">Checking…</div>
+          </div>
+          <div class="card">
+            <h3>Recently added contacts</h3>
+            <ul id="dash-recent" class="list"></ul>
+          </div>
+        </div>
+        <div class="card">
+          <h3>How this works</h3>
+          <ol class="steps">
+            <li><b>Find prospects</b> — search Apollo for restaurant GMs, condo managers and facilities leads in Miami-Dade. Searching is free.</li>
+            <li><b>Enrich &amp; save</b> — reveals the work email and saves them as an Apollo contact. Costs about 1 Apollo credit per person found.</li>
+            <li><b>Work the contact</b> — add to an Apollo sequence or create a call task.</li>
+            <li><b>Price it</b> — build the proposal, print it to PDF, and push the annual value into Apollo as a deal.</li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- PROSPECTS -->
+      <section id="tab-prospects" class="tab" hidden>
+        <div class="section-head"><h2>Find prospects</h2><span class="pill ok">Searching is free · 0 credits</span></div>
+        <form id="prospect-form" class="card form-grid">
+          <label>Segment
+            <select id="p-segment"></select>
+          </label>
+          <label>Job titles <small>(comma separated)</small><input id="p-titles" /></label>
+          <label>Industries <small>(Apollo industry names, exact)</small><input id="p-industries" /></label>
+          <label>Locations <small>(comma separated)</small><input id="p-locations" /></label>
+          <label>Company size
+            <select id="p-size">
+              <option value="">Any</option>
+              <option value="1,10">1–10</option>
+              <option value="11,50">11–50</option>
+              <option value="51,200">51–200</option>
+              <option value="201,500">201–500</option>
+              <option value="501,10000">500+</option>
+            </select>
+          </label>
+          <label>Keywords<input id="p-keywords" placeholder="e.g. seafood, assisted living" /></label>
+          <div class="form-actions"><button class="btn primary" type="submit">Search Apollo</button></div>
+        </form>
+        <div id="prospect-meta" class="muted"></div>
+        <div class="table-wrap"><table id="prospect-table" class="table">
+          <thead><tr><th>Name</th><th>Title</th><th>Company</th><th>Data available</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <div class="pager"><button class="btn sm" id="p-prev">← Prev</button><span id="p-page"></span><button class="btn sm" id="p-next">Next →</button></div>
+      </section>
+
+      <!-- CONTACTS -->
+      <section id="tab-contacts" class="tab" hidden>
+        <div class="section-head"><h2>Contacts in Apollo</h2>
+          <form id="contact-search" class="inline"><input id="c-q" placeholder="Search name, company, email…" /><button class="btn sm">Search</button></form>
+        </div>
+        <div class="toolbar">
+          <span id="c-selected" class="muted">0 selected</span>
+          <button class="btn sm" id="c-sequence" disabled>Add to sequence…</button>
+        </div>
+        <div class="table-wrap"><table id="contact-table" class="table">
+          <thead><tr><th><input type="checkbox" id="c-all" aria-label="Select all" /></th><th>Name</th><th>Title</th><th>Company</th><th>Email</th><th>Phone</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <div class="pager"><button class="btn sm" id="c-prev">← Prev</button><span id="c-page"></span><button class="btn sm" id="c-next">Next →</button></div>
+      </section>
+
+      <!-- PROPOSAL -->
+      <section id="tab-proposal" class="tab" hidden>
+        <div class="section-head"><h2>Service proposal</h2>
+          <div class="btn-row">
+            <select id="pr-drafts" aria-label="Saved drafts"><option value="">Saved drafts…</option></select>
+            <button class="btn sm" id="pr-new">New</button>
+            <button class="btn sm" id="pr-save">Save draft</button>
+          </div>
+        </div>
+        <div class="grid2 proposal-layout">
+          <div>
+            <div class="card form-grid">
+              <label>Prospect (business)<input id="pr-prospect" required /></label>
+              <label>Contact name<input id="pr-contact" /></label>
+              <label>Contact role<input id="pr-role" /></label>
+              <label>Proposal date<input id="pr-date" type="date" /></label>
+              <label>Delivery frequency
+                <select id="pr-frequency"><option>Weekly</option><option>Twice weekly</option><option>Every other week</option></select>
+              </label>
+              <label>Start date<input id="pr-start" type="date" /></label>
+              <label>Current vendor weekly spend <small>(optional, $)</small><input id="pr-current" type="number" min="0" step="0.01" /></label>
+              <input type="hidden" id="pr-account-id" />
+            </div>
+            <div class="card">
+              <div class="section-head"><h3>Items</h3>
+                <div class="btn-row"><select id="pr-add-preset"><option value="">+ From price book…</option></select><button class="btn sm" id="pr-add">+ Blank row</button></div>
+              </div>
+              <div class="table-wrap"><table class="table items" id="pr-items">
+                <thead><tr><th>Item</th><th>Weekly qty</th><th>Unit $</th><th>Repl. %</th><th>Repl. $/pc</th><th>Weekly</th><th></th></tr></thead>
+                <tbody></tbody>
+              </table></div>
+              <p class="muted small">Replacement = round(qty × %) pieces × replacement rate, charged weekly. Monthly = weekly × 52 ÷ 12.</p>
+            </div>
+            <div class="card">
+              <h3>Internal notes <small class="muted">(not shown to client)</small></h3>
+              <ul id="pr-flags" class="flags"></ul>
+              <p id="pr-verify" class="small"></p>
+            </div>
+            <div class="card">
+              <h3>Push to Apollo</h3>
+              <div class="form-grid">
+                <label>Deal stage<select id="pr-stage"><option value="">Default stage</option></select></label>
+                <label>Expected close<input type="date" id="pr-close" /></label>
+              </div>
+              <div class="btn-row"><button class="btn primary" id="pr-deal">Create deal (annual value)</button><button class="btn" id="pr-print">Print / Save PDF</button></div>
+            </div>
+          </div>
+          <div>
+            <article id="proposal-doc" class="card doc"></article>
+          </div>
+        </div>
+      </section>
+
+      <!-- PIPELINE -->
+      <section id="tab-pipeline" class="tab" hidden>
+        <div class="section-head"><h2>Pipeline</h2><button class="btn sm" id="pl-refresh">Refresh</button></div>
+        <div id="pipeline-board" class="board"></div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="tab-settings" class="tab" hidden>
+        <div class="section-head"><h2>Settings</h2></div>
+        <div class="card">
+          <h3>Price book</h3>
+          <p class="muted small">Your standard rates, used to fill proposal rows. Stored in this browser only. The app never invents prices — anything blank here stays blank on the proposal.</p>
+          <div class="table-wrap"><table class="table items" id="pb-table">
+            <thead><tr><th>Item</th><th>Unit $</th><th>Repl. %</th><th>Repl. $/pc</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="btn-row"><button class="btn sm" id="pb-add">+ Add item</button><button class="btn sm primary" id="pb-save">Save price book</button></div>
+        </div>
+        <div class="card">
+          <h3>Outreach defaults</h3>
+          <div class="form-grid">
+            <label>Default sending mailbox (for sequences)<select id="set-mailbox"><option value="">Loading…</option></select></label>
+            <label>Label for saved prospects<input id="set-label" /></label>
+          </div>
+          <button class="btn sm primary" id="set-save">Save</button>
+        </div>
+        <div class="card">
+          <h3>Apollo API usage</h3>
+          <div id="usage" class="muted small">—</div>
+          <button class="btn sm" id="usage-load">Load usage</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal -->
+  <dialog id="modal"><form method="dialog" id="modal-form"><div id="modal-body"></div><div class="btn-row end"><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><button class="btn primary" id="modal-ok" value="ok">OK</button></div></form></dialog>
+  <div id="toasts" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
