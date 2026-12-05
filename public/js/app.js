@@ -40,26 +40,43 @@ function modal(html, okLabel = "OK") {
 }
 const confirmModal = (html, ok = "Continue") => modal(html, ok).then((r) => r !== null);
 
-/* ---------------- auth (Google via Supabase) ---------------- */
-let sb = null; // Supabase client, created once /api/config answers
+/* ---------------- auth (Sign in with Google, checked by our server) ---------------- */
+// Google sends back a signed ID token; every server call carries it and the server
+// has Google verify it. Tokens last about an hour, then the user signs in again.
+const TOKEN_KEY = "adb.googleIdToken";
+const FLOW_KEY = "adb.googleFlow"; // { state, nonce } for the sign-in in progress
 let me = null; // { name, email, avatar, allowed }
-let sessionUser = null; // Supabase user id that onSession last handled
+let googleClientId = null;
 
-async function accessToken() {
-  const { data } = await sb.auth.getSession(); // refreshes the token if it's about to expire
-  return data.session?.access_token || null;
+function decodeJwt(token) {
+  try {
+    const b64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+function clearToken() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } }
+/** The saved Google ID token, or null if there is none or it expires within a minute. */
+function accessToken() {
+  let t = null;
+  try { t = localStorage.getItem(TOKEN_KEY); } catch { /* storage blocked */ }
+  const c = t && decodeJwt(t);
+  if (!c || !(c.exp * 1000 > Date.now() + 60_000)) { if (t) clearToken(); return null; }
+  return t;
 }
 
 async function api(action, params = {}) {
-  const token = await accessToken();
-  if (!token) { await signOut(); throw new Error("Please sign in again."); }
+  const token = accessToken();
+  if (!token) { signOut("Your sign-in expired. Please sign in again."); throw new Error("Please sign in again."); }
   const res = await fetch("/api/apollo", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify({ action, params }),
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) { await signOut(); throw new Error(data.error || "Please sign in again."); }
+  if (res.status === 401) { signOut("Your sign-in expired. Please sign in again."); throw new Error(data.error || "Please sign in again."); }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
@@ -70,11 +87,11 @@ function show(view) {
   $("#app").hidden = view !== "app";
 }
 
-async function signOut() {
+function signOut(message = "") {
   me = null;
-  sessionUser = null;
-  show("login"); // switch screens immediately; don't wait on the network
-  try { await sb?.auth.signOut({ scope: "local" }); } catch { /* already signed out */ }
+  clearToken();
+  show("login");
+  $("#login-error").textContent = message;
 }
 
 const firstName = (name) => (name || "").split(/[\s@]/)[0];
@@ -106,21 +123,16 @@ function renderIdentity() {
 
 const loginError = (msg) => { show("login"); $("#login-error").textContent = msg; };
 
-async function onSession(session) {
-  if (!session) { sessionUser = null; return show("login"); }
-  // Supabase re-emits SIGNED_IN on every tab refocus; don't re-check the same user each time.
-  if (session.user?.id && session.user.id === sessionUser) return;
-  sessionUser = session.user?.id || null;
+async function onSession(token) {
   let res, data;
   try {
-    res = await fetch("/api/me", { headers: { authorization: `Bearer ${session.access_token}` } });
+    res = await fetch("/api/me", { headers: { authorization: `Bearer ${token}` } });
     data = await res.json().catch(() => ({}));
   } catch {
-    sessionUser = null;
     return loginError("Can't reach the ADB Sales Hub server. Check your connection and try again.");
   }
-  if (res.status === 401) return signOut();
-  if (!res.ok) { sessionUser = null; return loginError(`Sign-in check failed: ${data.error || `server returned ${res.status}`}`); }
+  if (res.status === 401) return signOut("Google sign-in couldn't be verified. Please try again.");
+  if (!res.ok) return loginError(`Sign-in check failed: ${data.error || `server returned ${res.status}`}`);
   me = data;
   if (!me.allowed) {
     $("#pending-hello").textContent = `Hi, ${firstName(me.name) || "there"}`;
@@ -132,28 +144,45 @@ async function onSession(session) {
   start();
 }
 
+async function loadConfig() {
+  let res;
+  try {
+    res = await fetch("/api/config");
+  } catch {
+    throw new Error("Can't reach the ADB Sales Hub server. Check your connection and try again.");
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.googleClientId) throw new Error(data?.error || `Could not load sign-in settings (server returned ${res.status}).`);
+  googleClientId = data.googleClientId;
+}
+
+const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 $("#google-signin").addEventListener("click", async () => {
   const btn = $("#google-signin");
   $("#login-error").textContent = "";
   btn.disabled = true;
   try {
-    if (!sb) await initSupabase(); // config failed earlier: retry instead of leaving a dead button
-    // signInWithOAuth just navigates away, so check Supabase first; otherwise a dead
-    // project lands the user on a browser error page with no explanation.
-    const problem = await checkAuthService();
-    if (problem) throw new Error(problem);
-    const { error } = await sb.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: window.location.origin + "/", queryParams: { prompt: "select_account" } },
+    if (!googleClientId) await loadConfig();
+    const flow = { state: randomId(), nonce: randomId() };
+    sessionStorage.setItem(FLOW_KEY, JSON.stringify(flow));
+    const q = new URLSearchParams({
+      client_id: googleClientId,
+      redirect_uri: window.location.origin + "/",
+      response_type: "id_token",
+      scope: "openid email profile",
+      state: flow.state,
+      nonce: flow.nonce,
+      prompt: "select_account",
     });
-    if (error) throw error;
+    window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${q}`);
   } catch (e) {
     $("#login-error").textContent = e.message || "Sign-in failed.";
     btn.disabled = false;
   }
 });
-$("#logout").addEventListener("click", signOut);
-$("#pending-signout").addEventListener("click", signOut);
+$("#logout").addEventListener("click", () => signOut());
+$("#pending-signout").addEventListener("click", () => signOut());
 
 /* ---------------- state ---------------- */
 const state = {
@@ -728,73 +757,29 @@ function start() {
   showTab(store.get("tab", "dashboard"));
 }
 
-let cfg = null; // { supabaseUrl, supabaseKey } from /api/config
-
-async function initSupabase() {
-  let res;
-  try {
-    res = await fetch("/api/config");
-  } catch {
-    throw new Error("Can't reach the ADB Sales Hub server. Check your connection and try again.");
+/** Google returns to "/#id_token=...&state=..." (or "#error=..."). Returns an error message or "". */
+function takeGoogleRedirect() {
+  const hash = new URLSearchParams(window.location.hash.slice(1));
+  if (!hash.has("id_token") && !hash.has("error")) return "";
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  let flow = null;
+  try { flow = JSON.parse(sessionStorage.getItem(FLOW_KEY) || "null"); sessionStorage.removeItem(FLOW_KEY); } catch { /* ignore */ }
+  const err = hash.get("error");
+  if (err) return err === "access_denied" ? "Google sign-in was cancelled." : `Google sign-in failed: ${hash.get("error_description") || err}`;
+  const token = hash.get("id_token");
+  const claims = decodeJwt(token);
+  if (!flow || hash.get("state") !== flow.state || claims?.nonce !== flow.nonce) {
+    return "That sign-in link couldn't be verified. Please click Sign in with Google again.";
   }
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data) throw new Error(data?.error || `Could not load app settings (server returned ${res.status}).`);
-  if (!data.supabaseUrl || !data.supabaseKey) throw new Error("App settings are incomplete: the Supabase URL or key is missing.");
-  if (!window.supabase?.createClient) throw new Error("The sign-in library didn't load. Reload the page.");
-  cfg = data;
-  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
-    auth: { flowType: "pkce", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
-  });
-  // Fires once with the current session (including right after the Google redirect),
-  // then on sign-in / sign-out. Token refreshes don't need a re-render.
-  sb.auth.onAuthStateChange((event, session) => {
-    if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return;
-    setTimeout(() => onSession(session), 0); // don't await Supabase calls inside the callback
-  });
-}
-
-/** Resolves to "" if Supabase Auth answers and Google is enabled, else a message for the user. */
-async function checkAuthService() {
-  let res;
-  try {
-    res = await fetch(`${cfg.supabaseUrl}/auth/v1/settings`, { headers: { apikey: cfg.supabaseKey } });
-  } catch {
-    return "Can't reach the sign-in service (Supabase). The project may be paused or deleted, or SUPABASE_URL in Netlify is wrong.";
-  }
-  if (!res.ok) return `The sign-in service (Supabase) returned ${res.status}. Check SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in Netlify.`;
-  const s = await res.json().catch(() => ({}));
-  if (s.external && !s.external.google) return "Google sign-in isn't enabled in Supabase (Authentication → Providers → Google).";
+  try { localStorage.setItem(TOKEN_KEY, token); } catch { return "Your browser is blocking storage, so sign-in can't be kept. Allow site data and try again."; }
   return "";
 }
 
-/** An OAuth error (e.g. ?error_description=...) or a failed code exchange comes back in the URL. */
-function takeRedirectError() {
-  const url = new URL(window.location.href);
-  const hash = new URLSearchParams(url.hash.slice(1));
-  const msg = url.searchParams.get("error_description") || hash.get("error_description") ||
-    url.searchParams.get("error") || hash.get("error");
-  if (!msg && !url.searchParams.has("code")) return "";
-  ["error", "error_code", "error_description", "code"].forEach((k) => url.searchParams.delete(k));
-  window.history.replaceState(window.history.state, "", url.pathname + url.search);
-  return msg ? `Google sign-in failed: ${msg}` : "";
-}
-
-(async function boot() {
-  try {
-    await initSupabase();
-  } catch (e) {
-    return loginError(e.message);
-  }
-  // Check Supabase in parallel: if it's unreachable, restoring a saved session can retry for
-  // ~30s, and the page would otherwise stay blank. Don't pull an already-open app away.
-  const health = checkAuthService();
-  health.then((problem) => {
-    if (!problem) return;
-    $("#login-error").textContent = problem;
-    if ($("#app").hidden && $("#pending").hidden) show("login");
-  });
-  // initialize() is already running; awaiting it surfaces a failed PKCE code exchange.
-  const { error } = await sb.auth.initialize();
-  const redirectError = takeRedirectError();
-  if (error || redirectError) loginError((await health) || redirectError || `Google sign-in failed: ${error.message}`);
+(function boot() {
+  const problem = takeGoogleRedirect();
+  if (problem) return loginError(problem);
+  const token = accessToken();
+  if (token) onSession(token);
+  else show("login");
+  loadConfig().catch((e) => { if (!accessToken()) loginError(e.message); });
 })();

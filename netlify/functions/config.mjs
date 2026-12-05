@@ -1,11 +1,7 @@
-// Public Supabase settings for the browser. The publishable (anon) key is safe
-// to expose: it only identifies the project; access is enforced server-side.
-import { supabaseConfig, json } from "../lib/auth.mjs";
+// Public sign-in settings for the browser. The Google OAuth client ID is public
+// by design; access is enforced server-side.
+import { googleClientId, json } from "../lib/auth.mjs";
 
-export default async () => {
-  const { url, key } = supabaseConfig();
-  if (!key) return json(500, { error: "SUPABASE_PUBLISHABLE_KEY is not set in Netlify environment variables." });
-  return json(200, { supabaseUrl: url, supabaseKey: key });
-};
+export default async () => json(200, { googleClientId: googleClientId() });
 
 export const config = { path: "/api/config" };

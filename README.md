@@ -15,19 +15,19 @@ Internal sales app for **America's Dust Busters / Star Linen Service**, built on
 ## Architecture
 
 ```
-browser (public/) ──► Supabase Auth ──► Google           "Sign in with Google" (PKCE)
-                  ──► /api/config  (functions/config.mjs)  public Supabase URL + publishable key
+browser (public/) ──► accounts.google.com               "Sign in with Google" → signed ID token
+                  ──► /api/config  (functions/config.mjs)  public Google OAuth client ID
                   ──► /api/me      (functions/me.mjs)      name, photo, email, approved?
-                  ──► /api/apollo  (functions/apollo.mjs)  verifies Supabase token + allowlist,
+                  ──► /api/apollo  (functions/apollo.mjs)  verifies the Google ID token + allowlist,
                                                            runs one allowlisted action with x-api-key
                                                            └─► https://api.apollo.io/api/v1/...
 ```
 
 - **The Apollo key never reaches the browser.** It lives only in Netlify environment variables.
 - **The proxy is not open.** The browser can only trigger the actions in `netlify/lib/apollo-actions.mjs`, and every input is validated there.
-- **Google sign-in through Supabase.** After signing in, the dashboard greets you by name with your Google photo.
+- **Google sign-in, verified by our own function.** No auth service in between: the server has Google check each ID token and that it was issued for this app's client ID. Tokens last about an hour, then you sign in again. After signing in, the dashboard greets you by name with your Google photo.
 - **Signing in isn't the same as access.** Any Google account can sign in, but only emails in `ALLOWED_EMAILS` / `ALLOWED_DOMAINS` can use Apollo. Everyone else sees a "not approved yet" screen. If neither variable is set, nobody gets access.
-- **No build step.** Plain HTML, CSS and ES modules, plus Node functions. `public/vendor/supabase.js` is supabase-js 2.45.4 (UMD), served from the site so the CSP can stay `script-src 'self'`.
+- **No build step.** Plain HTML, CSS and ES modules, plus Node functions. No third-party scripts, so the CSP stays `script-src 'self'`.
 - Proposal math (`public/js/proposal.js`) uses integer cents and is unit-tested.
 
 ## Deploy on Netlify
@@ -35,11 +35,10 @@ browser (public/) ──► Supabase Auth ──► Google           "Sign in wi
 1. In Netlify: **Add new project → Import from Git → GitHub →** pick this repo, branch `main`. The build settings come from `netlify.toml`, so leave the form as it is.
 2. Under **Project configuration → Environment variables**, add:
    - `APOLLO_API_KEY`: from <https://developer.apollo.io/#/keys>. A **master key** is the simplest choice; otherwise enable every endpoint listed in the table above.
-   - `SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY` (optional, set both or neither): override the built-in defaults, which point at the **ADB Inventory** project (`https://qciicvpafzgjsrqsvxwy.supabase.co`) and its publishable key. A key set without the URL is ignored.
+   - `GOOGLE_CLIENT_ID` (optional): the OAuth client ID from Google Cloud project **adb-sales-hub**. The current one is built in; set this only if you replace the client.
    - `ALLOWED_EMAILS`: comma-separated Google emails allowed in (`*` = any verified Google account — they can spend Apollo credits), and/or `ALLOWED_DOMAINS` (e.g. `adbmiami.com`) for a whole Google Workspace domain.
-3. In Supabase → **Authentication → URL Configuration**, set **Site URL** to `https://adbleadgen.netlify.app` and add `https://adbleadgen.netlify.app/**` (and `http://localhost:8888/**` for local dev) to **Redirect URLs**.
-4. In Supabase → **Authentication → Providers → Google**, make sure it's enabled with your Google client ID and secret. In Google Cloud, the OAuth client's authorized redirect URI must be `https://qciicvpafzgjsrqsvxwy.supabase.co/auth/v1/callback`.
-5. Trigger a deploy. Every push to `main` redeploys.
+3. In Google Cloud (project **adb-sales-hub**) → **Google Auth Platform → Clients**, the web client must list `https://adbleadgen.netlify.app` under **Authorized JavaScript origins** and `https://adbleadgen.netlify.app/` under **Authorized redirect URIs** (add `http://localhost:8888` / `http://localhost:8888/` for local dev). The app is published, so any Google account can sign in; `ALLOWED_EMAILS` decides who gets past the sign-in screen.
+4. Trigger a deploy. Every push to `main` redeploys.
 
 ## Develop locally
 

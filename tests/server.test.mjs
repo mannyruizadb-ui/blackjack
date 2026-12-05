@@ -2,35 +2,47 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
 process.env.APOLLO_API_KEY = "test-key";
-process.env.SUPABASE_PUBLISHABLE_KEY = "sb_publishable_test";
-process.env.SUPABASE_URL = "https://qciicvpafzgjsrqsvxwy.supabase.co";
 process.env.ALLOWED_EMAILS = "manny@example.com";
 process.env.ALLOWED_DOMAINS = "@adb.example";
 
-const { isAllowed, isApproved, profileOf, DEFAULT_SUPABASE_URL } = await import("../netlify/lib/auth.mjs");
+const { isAllowed, isApproved, profileOf, getUser, DEFAULT_GOOGLE_CLIENT_ID, TOKENINFO_URL } = await import("../netlify/lib/auth.mjs");
 const { ACTIONS, toQuery } = await import("../netlify/lib/apollo-actions.mjs");
 const apollo = (await import("../netlify/functions/apollo.mjs")).default;
 const me = (await import("../netlify/functions/me.mjs")).default;
 const config = (await import("../netlify/functions/config.mjs")).default;
 
-// Fake Supabase + Apollo. Tokens map to users; anything else is rejected like Supabase does.
-const USERS = {
-  "tok-manny": { id: "u1", email: "Manny@Example.com", email_confirmed_at: "2026-01-01T00:00:00Z", user_metadata: { full_name: "Manny Ruiz", avatar_url: "https://lh3.googleusercontent.com/a/x" } },
-  "tok-staff": { id: "u2", email: "ana@adb.example", email_confirmed_at: "2026-01-01T00:00:00Z", user_metadata: { name: "Ana" } },
-  "tok-stranger": { id: "u3", email: "someone@gmail.com", email_confirmed_at: "2026-01-01T00:00:00Z", user_metadata: {} },
-  // Allowlisted address but never verified (e.g. an unconfirmed email/password sign-up).
-  "tok-unverified": { id: "u4", email: "manny@example.com", user_metadata: {} },
+// Fake Google tokeninfo + Apollo. Tokens map to Google ID-token claims; anything else
+// is rejected with 400 like Google does.
+const AUD = DEFAULT_GOOGLE_CLIENT_ID;
+const future = () => String(Math.floor(Date.now() / 1000) + 3600);
+const claims = (sub, email, extra = {}) => ({ iss: "https://accounts.google.com", aud: AUD, sub, email, email_verified: "true", exp: future(), ...extra });
+const TOKENS = {
+  "tok-manny": claims("u1", "Manny@Example.com", { name: "Manny Ruiz", picture: "https://lh3.googleusercontent.com/a/x" }),
+  "tok-staff": claims("u2", "ana@adb.example", { name: "Ana" }),
+  "tok-stranger": claims("u3", "someone@gmail.com"),
+  // Allowlisted address that Google says is NOT verified.
+  "tok-unverified": claims("u4", "manny@example.com", { email_verified: "false" }),
+  // Valid Google token, but minted for a different app.
+  "tok-other-app": claims("u5", "manny@example.com", { aud: "123-other.apps.googleusercontent.com" }),
+  "tok-expired": claims("u6", "manny@example.com", { exp: String(Math.floor(Date.now() / 1000) - 10) }),
 };
+const USERS = {};
+for (const k of ["tok-manny", "tok-stranger", "tok-unverified"]) USERS[k] = await (async () => {
+  const saved = globalThis.fetch;
+  globalThis.fetch = async (url) => tokeninfo(url);
+  try { return await getUser(k); } finally { globalThis.fetch = saved; }
+})();
+function tokeninfo(url) {
+  const t = TOKENS[new URL(url).searchParams.get("id_token")];
+  return t ? new Response(JSON.stringify(t)) : new Response(JSON.stringify({ error: "invalid_token" }), { status: 400 });
+}
+const isGoogle = (url) => String(url).startsWith(TOKENINFO_URL);
 let apolloCalls;
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   apolloCalls = [];
   globalThis.fetch = async (url, init = {}) => {
-    if (url === `${DEFAULT_SUPABASE_URL}/auth/v1/user`) {
-      assert.equal(init.headers.apikey, "sb_publishable_test");
-      const user = USERS[init.headers.authorization.replace("Bearer ", "")];
-      return user ? new Response(JSON.stringify(user)) : new Response("{}", { status: 401 });
-    }
+    if (isGoogle(url)) return tokeninfo(url);
     apolloCalls.push({ url, init });
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   };
@@ -64,9 +76,9 @@ test("profile uses Google name and photo", () => {
   assert.equal(profileOf(USERS["tok-stranger"]).name, "someone@gmail.com");
 });
 
-test("/api/config exposes only the public Supabase settings", async () => {
+test("/api/config exposes only the public Google client ID", async () => {
   const body = await (await config()).json();
-  assert.deepEqual(body, { supabaseUrl: DEFAULT_SUPABASE_URL, supabaseKey: "sb_publishable_test" });
+  assert.deepEqual(body, { googleClientId: AUD });
   assert.equal(JSON.stringify(body).includes("test-key"), false, "Apollo key must never be exposed");
 });
 
@@ -105,8 +117,8 @@ test("apollo proxy: signed-out 401, unapproved 403, approved forwarded with key"
 
 test("apollo errors are passed through", async () => {
   globalThis.fetch = async (url) =>
-    url.includes("supabase")
-      ? new Response(JSON.stringify(USERS["tok-manny"]))
+    isGoogle(url)
+      ? tokeninfo(url)
       : new Response(JSON.stringify({ error: "nope" }), { status: 429, headers: { "retry-after": "30" } });
   const limited = await apollo(post("tok-manny", { action: "profile" }));
   assert.equal(limited.status, 429);
@@ -145,8 +157,8 @@ test("prototype keys are not actions", async () => {
 
 test("Apollo 401 (bad API key) does not look like a signed-out user", async () => {
   globalThis.fetch = async (url) =>
-    url.includes("supabase")
-      ? new Response(JSON.stringify(USERS["tok-manny"]))
+    isGoogle(url)
+      ? tokeninfo(url)
       : new Response(JSON.stringify({ error_details: { code: "AUTH.AUTHENTICATION.API_KEY_INVALID", message: "This API key is not valid." } }), { status: 401 });
   const res = await apollo(post("tok-manny", { action: "profile" }));
   assert.equal(res.status, 502);
@@ -157,15 +169,15 @@ test("Apollo 401 (bad API key) does not look like a signed-out user", async () =
 
 test("Apollo error_details.message is surfaced; network failures are 502", async () => {
   globalThis.fetch = async (url) =>
-    url.includes("supabase")
-      ? new Response(JSON.stringify(USERS["tok-manny"]))
+    isGoogle(url)
+      ? tokeninfo(url)
       : new Response(JSON.stringify({ error_details: { code: "X", message: "Name is required" } }), { status: 422 });
   const r = await apollo(post("tok-manny", { action: "createDeal", params: { name: "X" } }));
   assert.equal(r.status, 422);
   assert.equal((await r.json()).error, "Name is required");
 
   globalThis.fetch = async (url) => {
-    if (url.includes("supabase")) return new Response(JSON.stringify(USERS["tok-manny"]));
+    if (isGoogle(url)) return tokeninfo(url);
     throw new TypeError("fetch failed");
   };
   assert.equal((await apollo(post("tok-manny", { action: "profile" }))).status, 502);
@@ -272,14 +284,10 @@ test("ALLOWED_EMAILS=* admits any verified account", () => {
   }
 });
 
-test("supabaseConfig ignores a stale env key unless SUPABASE_URL is set with it", async () => {
-  const { supabaseConfig, DEFAULT_SUPABASE_KEY } = await import("../netlify/lib/auth.mjs");
-  const prev = process.env.SUPABASE_URL;
-  delete process.env.SUPABASE_URL;
-  try {
-    assert.deepEqual(supabaseConfig(), { url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_KEY });
-  } finally {
-    process.env.SUPABASE_URL = prev;
+test("tokens for another app, expired, or unknown are rejected", async () => {
+  for (const tok of ["tok-other-app", "tok-expired", "garbage"]) {
+    const res = await apollo(post(tok, { action: "profile" }));
+    assert.equal(res.status, 401, tok);
   }
-  assert.equal(supabaseConfig().key, "sb_publishable_test");
+  assert.equal(apolloCalls.length, 0);
 });
