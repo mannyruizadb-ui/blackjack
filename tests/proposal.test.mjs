@@ -56,6 +56,12 @@ test("flags catch missing data and negative savings", () => {
   assert.ok(proposalFlags(items2, priceProposal(items2, 20)).some((f) => f.includes("HIGHER")));
 });
 
+test("non-numeric replacement rate counts as $0, not NaN", () => {
+  const r = priceItem({ name: "Mats", qty: 10, unitPrice: 5, replacementPct: 10, replacementRate: "abc" });
+  assert.equal(r.replacementCents, 0);
+  assert.equal(r.totalCents, 5000);
+});
+
 test("currency format", () => {
   assert.equal(fmt(123456), "$1,234.56");
   assert.equal(fmt(-500), "-$5.00");

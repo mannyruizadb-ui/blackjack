@@ -22,9 +22,14 @@ export function toQuery(params = {}) {
 
 const clampPerPage = (n, max = 100) => Math.min(Math.max(parseInt(n, 10) || 25, 1), max);
 const page = (n) => Math.max(parseInt(n, 10) || 1, 1);
-const str = (v, max = 500) => (typeof v === "string" ? v.trim().slice(0, max) : undefined);
-const strArr = (v, max = 25) =>
-  Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()).slice(0, max).map((x) => x.trim()) : undefined;
+// Blank values become undefined so they are never sent: with run_dedupe, Apollo
+// treats an empty value as "clear this field" on the matched contact.
+const str = (v, max = 500) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+const strArr = (v, max = 25) => {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.filter((x) => typeof x === "string" && x.trim()).slice(0, max).map((x) => x.trim());
+  return out.length ? out : undefined;
+};
 const id = (v) => {
   if (typeof v !== "string" || !/^[A-Za-z0-9_-]{6,64}$/.test(v)) throw new Error("Invalid id");
   return v;
@@ -139,7 +144,8 @@ export const ACTIONS = {
     build: (p) => {
       const name = str(p.name, 200);
       if (!name) throw new Error("Deal name is required");
-      const amount = Number(p.amount);
+      // Number(null) and Number("") are 0; treat a missing amount as missing, not $0.
+      const amount = p.amount === "" || p.amount == null ? NaN : Number(p.amount);
       return {
         method: "POST",
         path: "/opportunities",
@@ -189,7 +195,8 @@ export const ACTIONS = {
     build: (p) => {
       const types = ["call", "outreach_manual_email", "linkedin_step_connect", "linkedin_step_message", "action_item"];
       const type = types.includes(p.type) ? p.type : "call";
-      const due = new Date(p.due_at);
+      // new Date(null) is 1970-01-01, so require a non-empty string first.
+      const due = typeof p.due_at === "string" && p.due_at ? new Date(p.due_at) : new Date(NaN);
       if (Number.isNaN(due.getTime())) throw new Error("Invalid due date");
       return {
         method: "POST",

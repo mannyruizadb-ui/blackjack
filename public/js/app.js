@@ -25,6 +25,8 @@ function modal(html, okLabel = "OK") {
   const dlg = $("#modal");
   $("#modal-body").innerHTML = html;
   $("#modal-ok").textContent = okLabel;
+  // Esc closes without setting returnValue, so a stale "ok" from the last dialog would count as OK.
+  dlg.returnValue = "";
   dlg.showModal();
   return new Promise((resolve) => {
     dlg.addEventListener("close", function onClose() {
@@ -41,6 +43,7 @@ const confirmModal = (html, ok = "Continue") => modal(html, ok).then((r) => r !=
 /* ---------------- auth (Google via Supabase) ---------------- */
 let sb = null; // Supabase client, created once /api/config answers
 let me = null; // { name, email, avatar, allowed }
+let sessionUser = null; // Supabase user id that onSession last handled
 
 async function accessToken() {
   const { data } = await sb.auth.getSession(); // refreshes the token if it's about to expire
@@ -48,9 +51,11 @@ async function accessToken() {
 }
 
 async function api(action, params = {}) {
+  const token = await accessToken();
+  if (!token) { await signOut(); throw new Error("Please sign in again."); }
   const res = await fetch("/api/apollo", {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${await accessToken()}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify({ action, params }),
   });
   const data = await res.json().catch(() => ({}));
@@ -67,6 +72,7 @@ function show(view) {
 
 async function signOut() {
   me = null;
+  sessionUser = null;
   show("login"); // switch screens immediately; don't wait on the network
   try { await sb?.auth.signOut({ scope: "local" }); } catch { /* already signed out */ }
 }
@@ -81,7 +87,7 @@ function greetingWord(d = new Date()) {
 function setAvatar(img, initialEl, user) {
   const fallback = () => {
     img.hidden = true;
-    if (initialEl) { initialEl.textContent = (user.name || user.email || "?").trim()[0].toUpperCase(); initialEl.hidden = false; }
+    if (initialEl) { initialEl.textContent = ((user.name || user.email || "").trim()[0] || "?").toUpperCase(); initialEl.hidden = false; }
   };
   if (!user.avatar) return fallback();
   img.onerror = fallback;
@@ -98,12 +104,23 @@ function renderIdentity() {
   setAvatar($("#greet-avatar"), $("#greet-initial"), me);
 }
 
+const loginError = (msg) => { show("login"); $("#login-error").textContent = msg; };
+
 async function onSession(session) {
-  if (!session) return show("login");
-  const res = await fetch("/api/me", { headers: { authorization: `Bearer ${session.access_token}` } });
-  const data = await res.json().catch(() => ({}));
+  if (!session) { sessionUser = null; return show("login"); }
+  // Supabase re-emits SIGNED_IN on every tab refocus; don't re-check the same user each time.
+  if (session.user?.id && session.user.id === sessionUser) return;
+  sessionUser = session.user?.id || null;
+  let res, data;
+  try {
+    res = await fetch("/api/me", { headers: { authorization: `Bearer ${session.access_token}` } });
+    data = await res.json().catch(() => ({}));
+  } catch {
+    sessionUser = null;
+    return loginError("Can't reach the ADB Sales Hub server. Check your connection and try again.");
+  }
   if (res.status === 401) return signOut();
-  if (!res.ok) { show("login"); $("#login-error").textContent = data.error || "Sign-in check failed."; return; }
+  if (!res.ok) { sessionUser = null; return loginError(`Sign-in check failed: ${data.error || `server returned ${res.status}`}`); }
   me = data;
   if (!me.allowed) {
     $("#pending-hello").textContent = `Hi, ${firstName(me.name) || "there"}`;
@@ -116,12 +133,24 @@ async function onSession(session) {
 }
 
 $("#google-signin").addEventListener("click", async () => {
+  const btn = $("#google-signin");
   $("#login-error").textContent = "";
-  const { error } = await sb.auth.signInWithOAuth({
-    provider: "google",
-    options: { redirectTo: window.location.origin + "/", queryParams: { prompt: "select_account" } },
-  });
-  if (error) $("#login-error").textContent = error.message;
+  btn.disabled = true;
+  try {
+    if (!sb) await initSupabase(); // config failed earlier: retry instead of leaving a dead button
+    // signInWithOAuth just navigates away, so check Supabase first; otherwise a dead
+    // project lands the user on a browser error page with no explanation.
+    const problem = await checkAuthService();
+    if (problem) throw new Error(problem);
+    const { error } = await sb.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin + "/", queryParams: { prompt: "select_account" } },
+    });
+    if (error) throw error;
+  } catch (e) {
+    $("#login-error").textContent = e.message || "Sign-in failed.";
+    btn.disabled = false;
+  }
 });
 $("#logout").addEventListener("click", signOut);
 $("#pending-signout").addEventListener("click", signOut);
@@ -137,6 +166,7 @@ const state = {
 /* ---------------- tabs ---------------- */
 const loaders = {};
 function showTab(name) {
+  if (!$(`#tab-${name}`)) name = "dashboard"; // stale tab name saved by an older version
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => (t.hidden = t.id !== `tab-${name}`));
   store.set("tab", name);
@@ -242,9 +272,11 @@ async function searchProspects(page = 1) {
 function renderProspects() {
   const { rows, page, total } = state.prospects;
   $("#prospect-meta").textContent = total ? `${total.toLocaleString()} matches in Apollo` : "";
-  $("#p-page").textContent = total ? `Page ${page} of ${Math.max(1, Math.ceil(Math.min(total, 50000) / 25))}` : "";
+  // Apollo serves at most 500 pages per search, whatever the page size.
+  const pages = Math.max(1, Math.min(500, Math.ceil(total / 25)));
+  $("#p-page").textContent = total ? `Page ${page} of ${pages}` : "";
   $("#p-prev").disabled = page <= 1;
-  $("#p-next").disabled = page * 25 >= Math.min(total, 50000);
+  $("#p-next").disabled = page >= pages;
   $("#prospect-table tbody").innerHTML = rows.length
     ? rows.map((p, i) => {
         const o = p.organization || {};
@@ -507,7 +539,7 @@ function renderProposal() {
     </header>
     <h4>Why ADB</h4>
     <ul>
-      <li>Family-owned in Miami since 1988, with our own laundry plant and delivery fleet. Quality and schedule are controlled locally.</li>
+      <li>The largest independently owned linen and mat service in Miami, since 1988, with our own laundry plant and delivery fleet. Quality and schedule are controlled locally.</li>
       <li>Transparent per-unit pricing. What you see below is what you pay, with no hidden fees.</li>
       <li>Flexible terms and a local team you can reach directly.</li>
     </ul>
@@ -515,7 +547,7 @@ function renderProposal() {
     <div class="table-wrap"><table class="table">
       <thead><tr><th>Item</th><th class="num">Weekly qty</th><th class="num">Unit price</th><th class="num">Weekly rental</th><th>Replacement terms</th><th class="num">Weekly repl.</th><th class="num">Weekly total</th></tr></thead>
       <tbody>${rows.length ? rows.map((l) => `<tr>
-        <td>${esc(l.name)}</td><td class="num">${l.qty.toLocaleString()}</td><td class="num">$${l.unitPrice.toFixed(l.unitPrice * 100 % 1 ? 3 : 2)}</td>
+        <td>${esc(l.name)}</td><td class="num">${l.qty.toLocaleString()}</td><td class="num">$${l.unitPrice.toFixed(Math.round(l.unitPrice * 1000) % 10 ? 3 : 2)}</td>
         <td class="num">${fmt(l.rentalCents)}</td><td>${esc(repl(l))}</td><td class="num">${fmt(l.replacementCents)}</td><td class="num"><b>${fmt(l.totalCents)}</b></td></tr>`).join("")
         : `<tr><td colspan="7" class="empty">Add items to price this account.</td></tr>`}</tbody>
     </table></div>
@@ -654,16 +686,20 @@ loaders.settings = async () => {
   renderPriceBook();
   const s = store.get("settings", {});
   $("#set-label").value = s.label || "ADB Sales Hub";
+  // Disabled until the list loads, so saving can't wipe the stored mailbox with the placeholder.
+  $("#set-mailbox").disabled = true;
   try {
     const d = await api("listEmailAccounts");
     $("#set-mailbox").innerHTML = `<option value="">None</option>` +
       (d.email_accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.mailbox ? "selected" : ""}>${esc(a.email)}</option>`).join("");
+    $("#set-mailbox").disabled = false;
   } catch (e) {
     $("#set-mailbox").innerHTML = `<option value="">${esc(e.message)}</option>`;
   }
 };
 $("#set-save").addEventListener("click", () => {
-  store.set("settings", { label: $("#set-label").value.trim(), mailbox: $("#set-mailbox").value });
+  const mb = $("#set-mailbox");
+  store.set("settings", { label: $("#set-label").value.trim(), mailbox: mb.disabled ? store.get("settings", {}).mailbox : mb.value });
   toast("Settings saved.");
 });
 $("#usage-load").addEventListener("click", async () => {
@@ -672,7 +708,7 @@ $("#usage-load").addEventListener("click", async () => {
     const d = await api("usageStats");
     const rows = Object.entries(d).slice(0, 30).map(([k, v]) => {
       let name = k; try { name = JSON.parse(k).join(" "); } catch { /* keep raw */ }
-      return `<tr><td>${esc(name)}</td><td class="num">${v.day?.consumed ?? "—"} / ${v.day?.limit ?? "—"}</td><td class="num">${v.minute?.limit ?? "—"}/min</td></tr>`;
+      return `<tr><td>${esc(name)}</td><td class="num">${esc(v.day?.consumed ?? "—")} / ${esc(v.day?.limit ?? "—")}</td><td class="num">${esc(v.minute?.limit ?? "—")}/min</td></tr>`;
     });
     $("#usage").innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>Endpoint</th><th class="num">Today</th><th class="num">Rate</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   } catch (e) {
@@ -692,24 +728,73 @@ function start() {
   showTab(store.get("tab", "dashboard"));
 }
 
-(async function boot() {
+let cfg = null; // { supabaseUrl, supabaseKey } from /api/config
+
+async function initSupabase() {
+  let res;
   try {
-    const res = await fetch("/api/config");
-    const cfg = await res.json();
-    if (!res.ok) throw new Error(cfg.error || "Could not load app settings.");
-    sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
-      auth: { flowType: "pkce", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
-    });
-  } catch (e) {
-    show("login");
-    $("#google-signin").disabled = true;
-    $("#login-error").textContent = e.message;
-    return;
+    res = await fetch("/api/config");
+  } catch {
+    throw new Error("Can't reach the ADB Sales Hub server. Check your connection and try again.");
   }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error(data?.error || `Could not load app settings (server returned ${res.status}).`);
+  if (!data.supabaseUrl || !data.supabaseKey) throw new Error("App settings are incomplete: the Supabase URL or key is missing.");
+  if (!window.supabase?.createClient) throw new Error("The sign-in library didn't load. Reload the page.");
+  cfg = data;
+  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
+    auth: { flowType: "pkce", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  });
   // Fires once with the current session (including right after the Google redirect),
   // then on sign-in / sign-out. Token refreshes don't need a re-render.
   sb.auth.onAuthStateChange((event, session) => {
     if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return;
     setTimeout(() => onSession(session), 0); // don't await Supabase calls inside the callback
   });
+}
+
+/** Resolves to "" if Supabase Auth answers and Google is enabled, else a message for the user. */
+async function checkAuthService() {
+  let res;
+  try {
+    res = await fetch(`${cfg.supabaseUrl}/auth/v1/settings`, { headers: { apikey: cfg.supabaseKey } });
+  } catch {
+    return "Can't reach the sign-in service (Supabase). The project may be paused or deleted, or SUPABASE_URL in Netlify is wrong.";
+  }
+  if (!res.ok) return `The sign-in service (Supabase) returned ${res.status}. Check SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in Netlify.`;
+  const s = await res.json().catch(() => ({}));
+  if (s.external && !s.external.google) return "Google sign-in isn't enabled in Supabase (Authentication → Providers → Google).";
+  return "";
+}
+
+/** An OAuth error (e.g. ?error_description=...) or a failed code exchange comes back in the URL. */
+function takeRedirectError() {
+  const url = new URL(window.location.href);
+  const hash = new URLSearchParams(url.hash.slice(1));
+  const msg = url.searchParams.get("error_description") || hash.get("error_description") ||
+    url.searchParams.get("error") || hash.get("error");
+  if (!msg && !url.searchParams.has("code")) return "";
+  ["error", "error_code", "error_description", "code"].forEach((k) => url.searchParams.delete(k));
+  window.history.replaceState(window.history.state, "", url.pathname + url.search);
+  return msg ? `Google sign-in failed: ${msg}` : "";
+}
+
+(async function boot() {
+  try {
+    await initSupabase();
+  } catch (e) {
+    return loginError(e.message);
+  }
+  // Check Supabase in parallel: if it's unreachable, restoring a saved session can retry for
+  // ~30s, and the page would otherwise stay blank. Don't pull an already-open app away.
+  const health = checkAuthService();
+  health.then((problem) => {
+    if (!problem) return;
+    $("#login-error").textContent = problem;
+    if ($("#app").hidden && $("#pending").hidden) show("login");
+  });
+  // initialize() is already running; awaiting it surfaces a failed PKCE code exchange.
+  const { error } = await sb.auth.initialize();
+  const redirectError = takeRedirectError();
+  if (error || redirectError) loginError((await health) || redirectError || `Google sign-in failed: ${error.message}`);
 })();

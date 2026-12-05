@@ -4,7 +4,10 @@
 
 export const WEEKS_PER_YEAR = 52;
 
-const toCents = (dollars) => Math.round((Number(dollars) || 0) * 100 + Number.EPSILON * Math.sign(dollars || 0));
+const toCents = (dollars) => {
+  const n = Number(dollars) || 0; // non-numeric input counts as $0, never NaN
+  return Math.round(n * 100 + Number.EPSILON * Math.sign(n));
+};
 
 /**
  * @param {{name:string, qty:number, unitPrice:number, replacementPct:number, replacementRate:number}} item

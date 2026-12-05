@@ -35,11 +35,10 @@ browser (public/) ──► Supabase Auth ──► Google           "Sign in wi
 1. In Netlify: **Add new project → Import from Git → GitHub →** pick this repo, branch `main`. The build settings come from `netlify.toml`, so leave the form as it is.
 2. Under **Project configuration → Environment variables**, add:
    - `APOLLO_API_KEY`: from <https://developer.apollo.io/#/keys>. A **master key** is the simplest choice; otherwise enable every endpoint listed in the table above.
-   - `SUPABASE_PUBLISHABLE_KEY`: Supabase → Project Settings → API Keys (the publishable or `anon` key, **not** the secret/service_role key).
-   - `SUPABASE_URL` (optional): defaults to `https://qodyymmcvsaqhpdnjsdi.supabase.co`.
-   - `ALLOWED_EMAILS`: comma-separated Google emails allowed in, and/or `ALLOWED_DOMAINS` (e.g. `adbmiami.com`) for a whole Google Workspace domain.
+   - `SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY` (optional, set both or neither): override the built-in defaults, which point at the **ADB Inventory** project (`https://qciicvpafzgjsrqsvxwy.supabase.co`) and its publishable key. A key set without the URL is ignored.
+   - `ALLOWED_EMAILS`: comma-separated Google emails allowed in (`*` = any verified Google account — they can spend Apollo credits), and/or `ALLOWED_DOMAINS` (e.g. `adbmiami.com`) for a whole Google Workspace domain.
 3. In Supabase → **Authentication → URL Configuration**, set **Site URL** to `https://adbleadgen.netlify.app` and add `https://adbleadgen.netlify.app/**` (and `http://localhost:8888/**` for local dev) to **Redirect URLs**.
-4. In Supabase → **Authentication → Providers → Google**, make sure it's enabled with your Google client ID and secret. In Google Cloud, the OAuth client's authorized redirect URI must be `https://qodyymmcvsaqhpdnjsdi.supabase.co/auth/v1/callback`.
+4. In Supabase → **Authentication → Providers → Google**, make sure it's enabled with your Google client ID and secret. In Google Cloud, the OAuth client's authorized redirect URI must be `https://qciicvpafzgjsrqsvxwy.supabase.co/auth/v1/callback`.
 5. Trigger a deploy. Every push to `main` redeploys.
 
 ## Develop locally

@@ -20,6 +20,7 @@
         Sign in with Google
       </button>
       <p id="login-error" class="error" role="alert"></p>
+      <p class="muted legal"><a href="/privacy.html">Privacy policy</a></p>
     </div>
   </div>
 
@@ -117,7 +118,7 @@
           <thead><tr><th>Name</th><th>Title</th><th>Company</th><th>Data available</th><th></th></tr></thead>
           <tbody></tbody>
         </table></div>
-        <div class="pager"><button class="btn sm" id="p-prev">← Prev</button><span id="p-page"></span><button class="btn sm" id="p-next">Next →</button></div>
+        <div class="pager"><button class="btn sm" id="p-prev" disabled>← Prev</button><span id="p-page"></span><button class="btn sm" id="p-next" disabled>Next →</button></div>
       </section>
 
       <!-- CONTACTS -->
@@ -133,7 +134,7 @@
           <thead><tr><th><input type="checkbox" id="c-all" aria-label="Select all" /></th><th>Name</th><th>Title</th><th>Company</th><th>Email</th><th>Phone</th><th></th></tr></thead>
           <tbody></tbody>
         </table></div>
-        <div class="pager"><button class="btn sm" id="c-prev">← Prev</button><span id="c-page"></span><button class="btn sm" id="c-next">Next →</button></div>
+        <div class="pager"><button class="btn sm" id="c-prev" disabled>← Prev</button><span id="c-page"></span><button class="btn sm" id="c-next" disabled>Next →</button></div>
       </section>
 
       <!-- PROPOSAL -->
@@ -210,7 +211,7 @@
         <div class="card">
           <h3>Outreach defaults</h3>
           <div class="form-grid">
-            <label>Default sending mailbox (for sequences)<select id="set-mailbox"><option value="">Loading…</option></select></label>
+            <label>Default sending mailbox (for sequences)<select id="set-mailbox" disabled><option value="">Loading…</option></select></label>
             <label>Label for saved prospects<input id="set-label" /></label>
           </div>
           <button class="btn sm primary" id="set-save">Save</button>
